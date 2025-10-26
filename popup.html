@@ -12,7 +12,7 @@
       <ol class="steps">
         <li>Open <b>linkedin.com/messaging</b> in a tab.</li>
         <li>Click <b>Scan</b> to load all threads.</li>
-        <li>Click <b>Export CSV</b>.</li>
+        <li>Click <b>Export CSV</b> for the inbox list, or <b>Export Conversations</b> to export per-message logs (skips unread threads).</li>
       </ol>
 
       <div class="controls">
@@ -22,12 +22,27 @@
         </label>
 
         <button id="scanBtn">Scan</button>
-        <button id="exportBtn" disabled>Export CSV</button>
+        <button id="exportBtn" disabled>Export CSV (Threads)</button>
+
+        <label>
+          Max threads to open (read only)
+          <input id="maxThreads" type="number" min="1" max="500" value="50" />
+        </label>
+        <label>
+          Max messages per thread
+          <input id="perThreadLimit" type="number" min="1" max="500" value="100" />
+        </label>
+        <button id="exportConvosBtn" disabled>Export Conversations (skip Unread)</button>
       </div>
 
       <div id="status"></div>
       <div id="summary"></div>
-    </main>
+      
+      <label for="previewArea" style="margin-top: 8px; font-size: 12px; font-weight: bold; display: block;">
+        Scraped Data Preview:
+      </label>
+      <textarea id="previewArea" readonly style="width: 100%; height: 150px; font-size: 10px; margin-top: 4px; box-sizing: border-box;"></textarea>
+      </main>
 
     <script src="popup.js"></script>
   </body>
