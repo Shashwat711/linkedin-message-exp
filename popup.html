@@ -1,0 +1,34 @@
+<!doctype html>
+<html>
+  <head>
+    <meta charset="utf-8" />
+    <title>LinkedIn Inbox Exporter</title>
+    <link rel="stylesheet" href="style.css" />
+  </head>
+  <body>
+    <main>
+      <h1>LinkedIn Inbox Exporter</h1>
+
+      <ol class="steps">
+        <li>Open <b>linkedin.com/messaging</b> in a tab.</li>
+        <li>Click <b>Scan</b> to load all threads.</li>
+        <li>Click <b>Export CSV</b>.</li>
+      </ol>
+
+      <div class="controls">
+        <label>
+          Max scroll passes
+          <input id="maxScrolls" type="number" min="1" max="200" value="60" />
+        </label>
+
+        <button id="scanBtn">Scan</button>
+        <button id="exportBtn" disabled>Export CSV</button>
+      </div>
+
+      <div id="status"></div>
+      <div id="summary"></div>
+    </main>
+
+    <script src="popup.js"></script>
+  </body>
+</html>
