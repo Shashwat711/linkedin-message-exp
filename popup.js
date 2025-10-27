@@ -41,11 +41,21 @@ function setPreview(data) {
 
 // Bridge to content script
 async function runInActiveTab(fnName, args = {}) {
-  const [tab] = await chrome.tabs.query({ active: true, currentWindow: true });
-  if (!tab || !/^https:\/\/www\.linkedin\.com\/messaging/.test(tab.url || "")) {
-    throw new Error("Open linkedin.com/messaging in the active tab first.");
+  // First, try to find any LinkedIn messaging tab across all windows
+  const allTabs = await chrome.tabs.query({});
+  const linkedInTab = allTabs.find(tab => 
+    /^https:\/\/www\.linkedin\.com\/messaging/.test(tab.url || "")
+  );
+  
+  if (!linkedInTab) {
+    throw new Error("Open linkedin.com/messaging in a tab first.");
   }
-  return chrome.tabs.sendMessage(tab.id, { __LIX__: true, fn: fnName, args });
+  
+  // Focus the LinkedIn tab so user can see what's happening
+  await chrome.windows.update(linkedInTab.windowId, { focused: true });
+  await chrome.tabs.update(linkedInTab.id, { active: true });
+  
+  return chrome.tabs.sendMessage(linkedInTab.id, { __LIX__: true, fn: fnName, args });
 }
 
 // Scan

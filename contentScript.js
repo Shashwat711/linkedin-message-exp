@@ -316,14 +316,22 @@ function findActiveConversationList() {
 
 // Header title for the opened thread (used to verify we're in the correct thread)
 function getActiveThreadHeaderName() {
-  const name = textFrom(document, [
-    // --- NEW ROBUST SELECTOR: Get text from the main profile link in the header ---
-    'div.artdeco-entity-lockup__title a[href*="/in/"]', // Use innerText from the link itself
-
-    // --- EXACT SELECTOR FROM USER'S HTML (Fallback) ---
+  // Try multiple selectors in order of specificity
+  const selectors = [
+    // Most specific: the h2 title in the conversation header
+    'aside.msg-overlay-conversation-bubble h2.msg-entity-lockup__entity-title',
+    'section[aria-labelledby="thread-detail-jump-target"] h2',
+    
+    // Profile link in the header
+    'div.msg-entity-lockup__entity-title a[href*="/in/"]',
+    'div.artdeco-entity-lockup__title a[href*="/in/"]',
+    
+    // Span with truncate class
+    'div.msg-entity-lockup__entity-title span.truncate',
     'div.artdeco-entity-lockup__title a > span.truncate',
-
-    // --- OLD GUESSES (Kept as fallbacks) ---
+    'h2.msg-entity-lockup__entity-title',
+    
+    // Fallback selectors
     '[data-test-conversation-header-name]',
     'span[data-test-entity-name]',
     'h3[class*="thread-details__name"]',
@@ -335,10 +343,24 @@ function getActiveThreadHeaderName() {
     '[data-test-conversation-header__recipients]',
     '.msg-thread__participants',
     'header .msg-conversation-details__entity-info h2'
-  ]);
-  // Clean up potential extra text from badges, connection degree etc. included by innerText
-  // Remove things like "· 1st", "· 2nd", "· 3rd"
-  return (name || '').replace(/·\s*(1st|2nd|3rd)\b/g, '').replace(/\s+/g, ' ').trim();
+  ];
+  
+  for (const sel of selectors) {
+    const el = document.querySelector(sel);
+    if (el) {
+      const text = (el.innerText || el.textContent || '').trim();
+      // Skip if it's a notification count or badge
+      if (text && !/^\d+\s*notification/i.test(text) && text.length > 2) {
+        console.log(`[LIX] Found header name using selector "${sel}": "${text}"`);
+        // Clean up potential extra text from badges, connection degree etc.
+        const cleaned = text.replace(/·\s*(1st|2nd|3rd)\b/g, '').replace(/\s+/g, ' ').trim();
+        return cleaned;
+      }
+    }
+  }
+  
+  console.warn('[LIX] Could not find thread header name with any selector');
+  return '';
 }
 
 function getMessageNodes(listEl) {
@@ -493,6 +515,7 @@ async function waitForThreadOpen({ expectedName, timeoutMs = 15000 } = {}) {
 
   return new Promise((resolve) => {
     let checkInterval;
+    let headerMatchFailures = 0;
     
     const cleanUp = (result) => {
       clearInterval(checkInterval);
@@ -509,16 +532,21 @@ async function waitForThreadOpen({ expectedName, timeoutMs = 15000 } = {}) {
       const headerMatches = header && currentHeaderName.includes(shortExpectedName);
 
       if (headerMatches && list && listHasMessages) {
-        console.log(`[LIX] Thread open verified for: ${header}`);
+        console.log(`[LIX] ✓ Thread open verified for: ${header}`);
         cleanUp(true); // Success!
+      } else if (list && listHasMessages && !headerMatches) {
+        // If we have messages but wrong header, increment failure counter
+        headerMatchFailures++;
+        console.log(`[LIX] ... Found header "${header || 'NULL'}", waiting for "${shortExpectedName}" (attempt ${headerMatchFailures})`);
+        
+        // If header keeps failing but we have messages, give up after 5 tries (2.5 seconds)
+        if (headerMatchFailures >= 5) {
+          console.warn(`[LIX] ⚠ Header verification failed 5 times, but messages are loaded. Proceeding anyway...`);
+          cleanUp(true); // Proceed anyway
+        }
       } else if (Date.now() - start > timeoutMs) {
-        console.warn(`[LIX] Thread open TIMED OUT waiting for header matching "${shortExpectedName}". Last found header: "${header || 'NULL'}"`);
+        console.warn(`[LIX] ❌ Thread open TIMED OUT waiting for header matching "${shortExpectedName}". Last found header: "${header || 'NULL'}"`);
         cleanUp(false); // Timeout
-      } else {
-         // Keep checking... Log if the header is present but wrong
-         if (header && !headerMatches) {
-            console.log(`[LIX] ... Found header "${header}", but waiting for "${shortExpectedName}"`);
-         }
       }
     }, 500); // Check every 500ms
 
@@ -545,9 +573,9 @@ async function openThreadCard(cardNode, meta) {
   const link = cardNode.querySelector(LINK_SELECTOR) || cardNode.querySelector('a') || cardNode;
   simulateRealClick(link);
 
-  // === PAUSE TO PREVENT RACE CONDITION ===
-  console.log("[LIX] Pausing 1.5s to prevent race condition...");
-  await sleep(1500);
+  // === INCREASED PAUSE TO PREVENT RACE CONDITION AND ALLOW LOADING ===
+  console.log("[LIX] Pausing 2.5s to allow thread to fully load...");
+  await sleep(2500); // Increased from 1500ms to 2500ms
   // =======================================
 
   const ok = await waitForThreadOpen({ expectedName: cardName, timeoutMs: 15000 });
@@ -607,11 +635,22 @@ async function scrapeActiveThread({ perThreadLimit = 100, maxUpScrolls = 30 } = 
   }
   console.log("[LIX] Found active message list container:", listEl);
 
+  // Give the thread more time to fully load before scrolling
+  await sleep(1000);
+  
   await scrollListUpToLoadHistory(listEl, { maxUpScrolls, pauseMs: 500 });
   await expandAllMoreButtons(listEl, 2);
+  
+  // Wait a bit more after expanding buttons
+  await sleep(500);
 
   const nodes = getMessageNodes(listEl);
   console.log(`[LIX] Found ${nodes.length} total message nodes.`);
+  
+  // DEBUG: Log the first few nodes to verify structure
+  if (nodes.length > 0) {
+    console.log("[LIX] Sample message node HTML:", nodes[0]?.outerHTML?.slice(0, 500));
+  }
 
   let conversationString = "";
   currentDateLabel = ''; // Reset date label for each new thread
@@ -629,6 +668,11 @@ async function scrapeActiveThread({ perThreadLimit = 100, maxUpScrolls = 30 } = 
     }
 
     const messageBubbles = node.querySelectorAll('div.msg-s-event-listitem');
+    
+    // DEBUG: Log how many bubbles found
+    if (messageBubbles.length > 0) {
+      console.log(`[LIX] Found ${messageBubbles.length} message bubbles in this node`);
+    }
 
     for (const bubble of messageBubbles) {
         const sender = getMessageSender(bubble) || '';
@@ -639,6 +683,9 @@ async function scrapeActiveThread({ perThreadLimit = 100, maxUpScrolls = 30 } = 
         if (timeLabel) timeLabel = `(${timeLabel})` // Add parenthesis
 
         const text = getMessageText(bubble) || '';
+        
+        // DEBUG: Log what we extracted
+        console.log(`[LIX] Message extracted - Sender: "${sender}", Time: "${timeLabel}", Text length: ${text.length}`);
 
         if (text) { // Only add if there's text
             conversationString += `\n${sender} ${timeLabel}\n${text}\n`;
@@ -646,9 +693,11 @@ async function scrapeActiveThread({ perThreadLimit = 100, maxUpScrolls = 30 } = 
     }
   }
 
+  console.log(`[LIX] Total conversation string length: ${conversationString.length} chars`);
+
   if (nodes.length > 0 && conversationString.length === 0) {
     console.warn("[LIX] WARNING: Found message nodes, but extracted 0 messages. This means getMessageSender(), getMessageText(), etc. selectors are broken. Dumping raw nodes for debugging:");
-    console.log(nodes);
+    console.log(nodes.slice(0, 3)); // Log first 3 nodes
   } else {
      console.log(`[LIX] Successfully extracted conversation string (${conversationString.length} chars).`);
   }
@@ -663,10 +712,24 @@ async function extractConversationLogs({ maxThreads = 50, perThreadLimit = 100, 
   console.log(`[LIX] Found ${cards.length} total cards, ${readCards.length} are 'read' and within limit.`);
 
   const results = [];
-  for (const card of readCards) {
+  const processedThreadUrls = new Set(); // Track which threads we've already processed
+  const processedNames = new Set(); // Also track by name as backup
+  
+  for (let i = 0; i < readCards.length; i++) {
+    const card = readCards[i];
     const meta = parseCard(card); // 'meta.name' will be from the card
     const cardName = meta.name || '... (name not found on card)';
-    console.log(`[LIX] --- Processing Thread Card: ${cardName} ---`);
+    
+    // Create a unique identifier for this thread
+    const threadIdentifier = meta.threadUrl || cardName;
+    
+    // Check if we've already processed this thread
+    if (processedThreadUrls.has(threadIdentifier) || processedNames.has(cardName)) {
+      console.warn(`[LIX] SKIPPING: Already processed thread "${cardName}" (${i+1}/${readCards.length})`);
+      continue;
+    }
+    
+    console.log(`[LIX] --- Processing Thread ${i+1}/${readCards.length}: ${cardName} ---`);
 
     const opened = await openThreadCard(card, meta);
     if (!opened) {
@@ -680,22 +743,33 @@ async function extractConversationLogs({ maxThreads = 50, perThreadLimit = 100, 
     console.log(`[LIX] Successfully opened thread: ${threadName}`);
 
     // refresh threadUrl from the address bar after opening
-    meta.threadUrl = location.href.startsWith('https://www.linkedin.com/messaging/thread/')
+    const currentThreadUrl = location.href.startsWith('https://www.linkedin.com/messaging/thread/')
       ? location.href
       : (meta.threadUrl || "");
+    
+    // Check again if we've processed this URL (in case it wasn't available before)
+    if (currentThreadUrl && processedThreadUrls.has(currentThreadUrl)) {
+      console.warn(`[LIX] SKIPPING: Already processed this thread URL: ${currentThreadUrl}`);
+      continue;
+    }
 
     // This now returns a single string
     const conversationString = await scrapeActiveThread({ perThreadLimit, maxUpScrolls });
 
+    // Mark this thread as processed BEFORE adding to results
+    processedThreadUrls.add(currentThreadUrl || threadIdentifier);
+    processedNames.add(threadName);
+    processedNames.add(cardName); // Also add the card name
+    
     results.push({
       name: threadName, // Use the CORRECT name
       profileUrl: meta.profileUrl, // Note: this will still be empty
-      threadUrl: meta.threadUrl,
+      threadUrl: currentThreadUrl,
       conversationString // The new string
     });
 
-    console.log(`[LIX] Finished processing ${threadName}. Pausing 300ms...`);
-    await sleep(300);
+    console.log(`[LIX] ✓ Finished processing "${threadName}" (${results.length} threads saved). Pausing 800ms before next thread...`);
+    await sleep(800); // Increased from 300ms to 800ms to give LinkedIn time to settle
   }
 
   console.log("[LIX] ===== CONVERSATION LOG EXPORT FINISHED =====");

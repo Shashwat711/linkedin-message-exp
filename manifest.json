@@ -6,8 +6,10 @@
     "permissions": ["activeTab", "scripting", "downloads"],
     "host_permissions": ["https://www.linkedin.com/*"],
     "action": {
-      "default_title": "LinkedIn Inbox Exporter",
-      "default_popup": "popup.html"
+      "default_title": "LinkedIn Inbox Exporter"
+    },
+    "background": {
+      "service_worker": "background.js"
     },
     "content_scripts": [
       {
