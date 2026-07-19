@@ -169,6 +169,27 @@ body {
   details.ai-settings input[type="number"] {
     width: 70px;
   }
+  details.ai-settings label.stacked {
+    flex-direction: column;
+    align-items: stretch;
+    gap: 4px;
+  }
+  details.ai-settings textarea {
+    font-family: 'Roboto', 'Segoe UI', system-ui, sans-serif;
+    border: 1px solid #DADCE0;
+    border-radius: 8px;
+    padding: 6px 8px;
+    font-size: 13px;
+    box-sizing: border-box;
+    background-color: #FFFFFF;
+    resize: vertical;
+    width: 100%;
+  }
+  details.ai-settings textarea:focus {
+    outline: none;
+    border-color: #1A73E8;
+    box-shadow: 0 0 0 2px rgba(26, 115, 232, 0.2);
+  }
   details.ai-settings input:focus,
   details.ai-settings select:focus {
     outline: none;
@@ -193,16 +214,17 @@ body {
 
   .ai-controls {
     margin-top: 12px;
-    grid-template-columns: 1fr;
     border-top: none;
     padding-top: 0;
   }
-  #triageBtn {
+  #triageBtn,
+  #draftRepliesBtn {
     background-color: #FFFFFF;
     color: #1A73E8;
     border: 1px solid #1A73E8;
   }
-  #triageBtn:not(:disabled):hover {
+  #triageBtn:not(:disabled):hover,
+  #draftRepliesBtn:not(:disabled):hover {
     background-color: rgba(26, 115, 232, 0.08);
   }
 

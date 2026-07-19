@@ -4,6 +4,7 @@ const scanBtn = document.getElementById("scanBtn");
 const exportBtn = document.getElementById("exportBtn");
 const exportConvosBtn = document.getElementById("exportConvosBtn");
 const triageBtn = document.getElementById("triageBtn");
+const draftRepliesBtn = document.getElementById("draftRepliesBtn");
 const statusEl = document.getElementById("status");
 const summaryEl = document.getElementById("summary");
 const maxScrollsEl = document.getElementById("maxScrolls");
@@ -14,11 +15,13 @@ const previewArea = document.getElementById("previewArea");
 const apiKeyEl = document.getElementById("apiKey");
 const modelSelectEl = document.getElementById("modelSelect");
 const concurrencyEl = document.getElementById("concurrency");
+const personaEl = document.getElementById("persona");
 const saveSettingsBtn = document.getElementById("saveSettingsBtn");
 
 const SETTINGS_KEY = "lix_ai_settings_v1";
-let settings = { apiKey: "", model: "claude-opus-4-7", concurrency: 5 };
+let settings = { apiKey: "", model: "claude-opus-4-7", concurrency: 5, persona: "" };
 let lastScan = [];
+let lastLogs = [];
 
 // Settings load/save
 async function loadSettings() {
@@ -29,6 +32,7 @@ async function loadSettings() {
   apiKeyEl.value = settings.apiKey || "";
   modelSelectEl.value = settings.model || "claude-opus-4-7";
   concurrencyEl.value = settings.concurrency || 5;
+  personaEl.value = settings.persona || "";
 }
 
 async function saveSettings() {
@@ -36,6 +40,7 @@ async function saveSettings() {
     apiKey: apiKeyEl.value.trim(),
     model: modelSelectEl.value,
     concurrency: Math.max(1, Math.min(10, Number(concurrencyEl.value) || 5)),
+    persona: personaEl.value.trim(),
   };
   await chrome.storage.local.set({ [SETTINGS_KEY]: settings });
   setStatus("Settings saved.");
@@ -138,6 +143,103 @@ function renderTriagePreview(rows) {
   }
   previewArea.value = lines.join("\n");
 }
+
+async function downloadConversationsCsv(logs) {
+  const header = ["Thread Name", "Thread URL", "Conversation", "AI Draft Reply"];
+  const csvCellMapper = (v) => {
+    const s = (v ?? "").toString().replace(/"/g, '""');
+    return /[",\n]/.test(s) ? `"${s}"` : s;
+  };
+  const lines = [header.join(",")];
+  for (const t of logs) {
+    lines.push([
+      t.name || "",
+      t.threadUrl || "",
+      t.conversationString || "",
+      t.draft || "",
+    ].map(csvCellMapper).join(","));
+  }
+  const csv = lines.join("\n");
+  const blob = new Blob([csv], { type: "text/csv" });
+  const url = URL.createObjectURL(blob);
+  await chrome.downloads.download({
+    url,
+    filename: `linkedin-conversations-${new Date().toISOString().slice(0,19).replace(/[:T]/g,'-')}.csv`,
+    saveAs: true,
+  });
+}
+
+function renderDraftsPreview(logs) {
+  const lines = [];
+  for (const t of logs) {
+    lines.push("==================================");
+    lines.push(`THREAD: ${t.name || "(unknown)"}`);
+    if (t.threadUrl) lines.push(`URL: ${t.threadUrl}`);
+    lines.push("==================================");
+    if (t.draft) {
+      lines.push("SUGGESTED REPLY:");
+      lines.push(t.draft);
+    } else if (t.draftError) {
+      lines.push(`DRAFT ERROR: ${t.draftError}`);
+    } else {
+      lines.push("(no draft yet)");
+    }
+    lines.push("");
+  }
+  previewArea.value = lines.join("\n");
+}
+
+draftRepliesBtn.addEventListener("click", async () => {
+  try {
+    if (!lastLogs.length) throw new Error("No conversations. Run Export Conversations first.");
+    if (!settings.apiKey) throw new Error("Add your Anthropic API key in AI Settings first.");
+
+    draftRepliesBtn.disabled = true;
+    setPreview("Drafting replies with Claude…");
+    setStatus(`Drafting 0/${lastLogs.length}…`);
+
+    // Reuse mapWithConcurrency semantics via LIX_AI.triageAll? We need a per-thread call — reimplement inline.
+    let done = 0, failed = 0;
+    const concurrency = Math.max(1, Math.min(10, settings.concurrency || 5));
+    let nextIdx = 0;
+
+    async function runOne() {
+      while (true) {
+        const i = nextIdx++;
+        if (i >= lastLogs.length) return;
+        const t = lastLogs[i];
+        try {
+          t.draft = await window.LIX_AI.draftReply({
+            apiKey: settings.apiKey,
+            model: settings.model,
+            thread: t,
+            persona: settings.persona,
+          });
+        } catch (e) {
+          t.draftError = e.message || String(e);
+          failed++;
+        }
+        done++;
+        setStatus(`Drafting ${done}/${lastLogs.length}…`);
+      }
+    }
+    await Promise.all(
+      new Array(Math.min(concurrency, lastLogs.length)).fill(0).map(runOne),
+    );
+
+    renderDraftsPreview(lastLogs);
+    await downloadConversationsCsv(lastLogs);
+    setStatus(failed
+      ? `Drafts complete (${failed}/${lastLogs.length} failed). CSV with drafts saved.`
+      : "Drafts complete. CSV with drafts saved.");
+  } catch (e) {
+    const errorMsg = e.message || String(e);
+    setStatus(errorMsg);
+    setPreview(errorMsg);
+  } finally {
+    draftRepliesBtn.disabled = lastLogs.length === 0;
+  }
+});
 
 triageBtn.addEventListener("click", async () => {
   try {
@@ -259,51 +361,18 @@ exportConvosBtn.addEventListener("click", async () => {
       perThreadLimit
     });
 
+    lastLogs = Array.isArray(logs) ? logs : [];
+    draftRepliesBtn.disabled = lastLogs.length === 0;
+
     // Update preview with formatted string
-    setPreview(logs); 
+    setPreview(logs);
     setStatus("Extraction complete. Building CSV...");
 
-    // New 3-column header
-    const header = [
-      "Thread Name",
-      "Thread URL",
-      "Conversation"
-    ];
-    const lines = [header.join(",")];
-
-    // New CSV cell formatter that PRESERVES newlines
-    const csvCellMapper = (v) => {
-        const s = (v ?? "").toString().replace(/"/g, '""'); // Double-up internal quotes
-        // Wrap in quotes if it contains a comma, newline, or quote
-        if (/[",\n]/.test(s)) {
-            return `"${s}"`;
-        }
-        return s;
-    };
-
-    for (const t of (logs || [])) {
-        const cells = [
-          t.name || "",
-          t.threadUrl || "",
-          t.conversationString || "" // The new single string
-        ].map(csvCellMapper); // Use the new mapper
-        lines.push(cells.join(","));
-    }
-
-    // Check if we only have a header
-    if (lines.length <= 1) {
+    if (!lastLogs.length) {
         throw new Error("Scrape finished, but 0 messages were found. Check console logs.");
     }
 
-    const csv = lines.join("\n");
-    const blob = new Blob([csv], { type: "text/csv" });
-    const url = URL.createObjectURL(blob);
-    await chrome.downloads.download({
-      url,
-      filename: `linkedin-conversations-${new Date().toISOString().slice(0,19).replace(/[:T]/g,'-')}.csv`,
-      saveAs: true
-    });
-
+    await downloadConversationsCsv(lastLogs);
     setStatus("Conversations CSV saved (unread threads were skipped).");
   } catch (e) {
     const errorMsg = e.message || String(e);

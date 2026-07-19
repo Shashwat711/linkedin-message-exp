@@ -54,11 +54,16 @@
           Parallel requests
           <input id="concurrency" type="number" min="1" max="10" value="5" />
         </label>
+        <label class="stacked">
+          Persona / context for drafted replies (optional)
+          <textarea id="persona" rows="3" placeholder="e.g. Founder of a B2B analytics SaaS. Prefer warm but direct tone."></textarea>
+        </label>
         <button id="saveSettingsBtn" type="button">Save settings</button>
       </details>
 
       <div class="controls ai-controls">
         <button id="triageBtn" disabled>Triage with AI</button>
+        <button id="draftRepliesBtn" disabled>Draft Replies</button>
       </div>
 
       <div id="status"></div>
