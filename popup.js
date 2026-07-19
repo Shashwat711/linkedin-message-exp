@@ -3,14 +3,46 @@
 const scanBtn = document.getElementById("scanBtn");
 const exportBtn = document.getElementById("exportBtn");
 const exportConvosBtn = document.getElementById("exportConvosBtn");
+const triageBtn = document.getElementById("triageBtn");
 const statusEl = document.getElementById("status");
 const summaryEl = document.getElementById("summary");
 const maxScrollsEl = document.getElementById("maxScrolls");
 const maxThreadsEl = document.getElementById("maxThreads");
 const perThreadLimitEl = document.getElementById("perThreadLimit");
-const previewArea = document.getElementById("previewArea"); // <-- Get the new textarea
+const previewArea = document.getElementById("previewArea");
 
+const apiKeyEl = document.getElementById("apiKey");
+const modelSelectEl = document.getElementById("modelSelect");
+const concurrencyEl = document.getElementById("concurrency");
+const saveSettingsBtn = document.getElementById("saveSettingsBtn");
+
+const SETTINGS_KEY = "lix_ai_settings_v1";
+let settings = { apiKey: "", model: "claude-opus-4-7", concurrency: 5 };
 let lastScan = [];
+
+// Settings load/save
+async function loadSettings() {
+  try {
+    const stored = await chrome.storage.local.get(SETTINGS_KEY);
+    if (stored?.[SETTINGS_KEY]) settings = { ...settings, ...stored[SETTINGS_KEY] };
+  } catch (e) { /* ignore */ }
+  apiKeyEl.value = settings.apiKey || "";
+  modelSelectEl.value = settings.model || "claude-opus-4-7";
+  concurrencyEl.value = settings.concurrency || 5;
+}
+
+async function saveSettings() {
+  settings = {
+    apiKey: apiKeyEl.value.trim(),
+    model: modelSelectEl.value,
+    concurrency: Math.max(1, Math.min(10, Number(concurrencyEl.value) || 5)),
+  };
+  await chrome.storage.local.set({ [SETTINGS_KEY]: settings });
+  setStatus("Settings saved.");
+}
+
+saveSettingsBtn.addEventListener("click", saveSettings);
+loadSettings();
 
 // UI helpers
 function setStatus(msg) { statusEl.textContent = msg || ""; }
@@ -69,12 +101,76 @@ scanBtn.addEventListener("click", async () => {
     const hasRows = lastScan.length > 0;
     exportBtn.disabled = !hasRows;
     exportConvosBtn.disabled = !hasRows;
+    triageBtn.disabled = !hasRows;
   } catch (e) {
     const errorMsg = e.message || String(e);
     setStatus(errorMsg);
     setPreview(errorMsg); // <-- Show error in preview
     exportBtn.disabled = true;
     exportConvosBtn.disabled = true;
+    triageBtn.disabled = true;
+  }
+});
+
+// Triage
+function renderTriagePreview(rows) {
+  const grouped = {};
+  for (const r of rows) {
+    const cat = r.triage?.category || "(untriaged)";
+    (grouped[cat] ||= []).push(r);
+  }
+  const priorityOrder = { High: 0, Medium: 1, Low: 2 };
+  const lines = [];
+  for (const cat of Object.keys(grouped).sort()) {
+    lines.push(`=== ${cat} (${grouped[cat].length}) ===`);
+    const sorted = grouped[cat].sort(
+      (a, b) => (priorityOrder[a.triage?.priority] ?? 9) - (priorityOrder[b.triage?.priority] ?? 9),
+    );
+    for (const r of sorted) {
+      const p = r.triage?.priority || "-";
+      const s = r.triage?.summary || (r.triageError ? `ERROR: ${r.triageError}` : "");
+      const a = r.triage?.suggested_action || "";
+      lines.push(`[${p}] ${r.name}`);
+      if (s) lines.push(`  ${s}`);
+      if (a) lines.push(`  → ${a}`);
+    }
+    lines.push("");
+  }
+  previewArea.value = lines.join("\n");
+}
+
+triageBtn.addEventListener("click", async () => {
+  try {
+    if (!lastScan.length) throw new Error("Nothing scanned. Run Scan first.");
+    if (!settings.apiKey) throw new Error("Add your Anthropic API key in AI Settings first.");
+
+    triageBtn.disabled = true;
+    setPreview("Triaging with Claude…");
+    setStatus(`Triaging 0/${lastScan.length}…`);
+
+    const results = await window.LIX_AI.triageAll({
+      apiKey: settings.apiKey,
+      model: settings.model,
+      threads: lastScan,
+      concurrency: settings.concurrency,
+      onProgress: (done, total) => setStatus(`Triaging ${done}/${total}…`),
+    });
+
+    let failed = 0;
+    lastScan.forEach((row, i) => {
+      const r = results[i];
+      if (r?.ok) row.triage = r.value;
+      else { row.triageError = r?.error || "Unknown error"; failed++; }
+    });
+
+    renderTriagePreview(lastScan);
+    setStatus(failed ? `Triage complete. ${failed}/${lastScan.length} failed.` : "Triage complete.");
+  } catch (e) {
+    const errorMsg = e.message || String(e);
+    setStatus(errorMsg);
+    setPreview(errorMsg);
+  } finally {
+    triageBtn.disabled = !lastScan.length;
   }
 });
 
@@ -94,11 +190,16 @@ exportBtn.addEventListener("click", async () => {
       "Last Message Date ISO",
       "Last Message Time Label",
       "Thread URL",
-      "Profile URL"
+      "Profile URL",
+      "AI Category",
+      "AI Priority",
+      "AI Summary",
+      "AI Suggested Action"
     ];
     const lines = [header.join(",")];
 
     for (const row of lastScan) {
+      const t = row.triage || {};
       const cells = [
         row.name,
         row.status,
@@ -107,7 +208,11 @@ exportBtn.addEventListener("click", async () => {
         row.dateISO || "",
         row.timeLabel || "",
         row.threadUrl || "",
-        row.profileUrl || ""
+        row.profileUrl || "",
+        t.category || "",
+        t.priority || "",
+        t.summary || "",
+        t.suggested_action || ""
       ].map(v => {
         const s = (v ?? "").toString().replace(/"/g, '""').replace(/\r?\n/g, " ");
         return /[",]/.test(s) ? `"${s}"` : s;

@@ -1,10 +1,10 @@
 {
     "manifest_version": 3,
     "name": "LinkedIn Inbox Exporter",
-    "version": "1.1.0",
-    "description": "Scan LinkedIn Messaging threads and export a CSV of who owes the next reply.",
-    "permissions": ["activeTab", "scripting", "downloads"],
-    "host_permissions": ["https://www.linkedin.com/*"],
+    "version": "1.2.0",
+    "description": "Scan LinkedIn Messaging threads, triage them with Claude, and export the results.",
+    "permissions": ["activeTab", "scripting", "downloads", "storage"],
+    "host_permissions": ["https://www.linkedin.com/*", "https://api.anthropic.com/*"],
     "action": {
       "default_title": "LinkedIn Inbox Exporter",
       "default_popup": "popup.html"
